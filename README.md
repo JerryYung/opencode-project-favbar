@@ -14,7 +14,7 @@ A TUI plugin for [OpenCode](https://opencode.ai) V2 on Windows. It reads a plain
 - 📂 Choose the project list file from the sidebar (or `/projectfile`): the entered path is validated immediately (must exist and be a file) and remembered across restarts — no hard-coded path in the config / 在侧栏（或 `/projectfile`）选择工程清单文件：输入后立即校验路径存在且是文件，并跨重启记住；配置里不写死路径
 - 📝 Plain-text project list: one directory per line, `#` comments; blank lines and invalid paths are ignored; the folder name is used as the display name / 纯文本工程清单：每行一个目录，支持 `#` 注释，忽略空行与无效路径，显示名取文件夹名
 - 🔄 Auto-refreshes the list file every 5 seconds — no restart needed / 每 5 秒自动刷新清单文件，无需重启
-- ● Highlights the project that matches the current session directory / 当前会话所在工程以 ● 标出
+- 🟢 Highlights the project that matches the current session directory in green (`●`) / 当前会话所在工程以绿色 `●` 高亮显示
 - ⌨ Keyboard alternatives: `/projects`, `/projectfile`, or the command palette / 键盘备选：`/projects`、`/projectfile` 或命令面板
 - 🌐 Bilingual UI: follows the system language, or force `zh` / `en` via the `language` option / 中英文界面：默认跟随系统语言，可用 `language` 选项强制指定
 

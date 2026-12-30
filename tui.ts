@@ -327,7 +327,7 @@ export default Plugin.define({
       }
     }
 
-    /** 侧边栏视图：标题 + 清单文件入口 + 工程行；当前会话所在工程用 ● 标出。 */
+    /** 侧边栏视图：标题 + 清单文件入口 + 工程行；当前会话所在工程以绿色 ● 标出。 */
     function render(input: { sessionID: string }): JSX.Element {
       const container = createElement("box")
       setProp(container, "id", "project-favbar.sidebar")
@@ -337,6 +337,8 @@ export default Plugin.define({
       insert(container, () => {
         const textColor = context.theme.text.base
         const muted = context.theme.text.muted
+        // 当前会话所在工程使用主题的成功色（绿色）高亮
+        const activeColor = context.theme.text.feedback.success.base
         const current = state()
         const file = currentFile()
         const currentDirectory = context.data.session.get(input.sessionID)?.location?.directory
@@ -374,7 +376,7 @@ export default Plugin.define({
                 event.stopPropagation()
                 void openProject(entry)
               },
-            }, [text(`${active ? "●" : " "} ${entry.name}`, active ? textColor : muted)])
+            }, [text(`${active ? "●" : " "} ${entry.name}`, active ? activeColor : muted)])
           })
         }
         return [text(t.title, textColor), fileEntry, ...body]
