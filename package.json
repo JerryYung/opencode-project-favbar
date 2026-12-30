@@ -1,0 +1,55 @@
+{
+  "name": "opencode-project-favbar",
+  "version": "0.1.0",
+  "description": "Project favorites bar for the OpenCode V2 TUI sidebar: switch to or open a Windows Terminal tab running opencode in the selected project directory",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "tui",
+    "project",
+    "favorites",
+    "sidebar",
+    "workspace"
+  ],
+  "license": "MIT",
+  "author": "JerryYung",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JerryYung/opencode-project-favbar.git"
+  },
+  "homepage": "https://github.com/JerryYung/opencode-project-favbar#readme",
+  "bugs": {
+    "url": "https://github.com/JerryYung/opencode-project-favbar/issues"
+  },
+  "type": "module",
+  "exports": {
+    "./tui": "./tui.ts"
+  },
+  "files": [
+    "tui.ts",
+    "i18n.ts",
+    "README.md",
+    "LICENSE",
+    "projects.example.txt"
+  ],
+  "peerDependencies": {
+    "@opencode/plugin": ">=2.2.5",
+    "@opentui/core": ">=0.8.1",
+    "@opentui/solid": ">=0.8.1",
+    "solid-js": ">=1.9.12"
+  },
+  "peerDependenciesMeta": {
+    "@opencode/plugin": {
+      "optional": true
+    },
+    "@opentui/core": {
+      "optional": true
+    },
+    "@opentui/solid": {
+      "optional": true
+    },
+    "solid-js": {
+      "optional": true
+    }
+  }
+}
