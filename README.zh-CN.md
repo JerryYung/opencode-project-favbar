@@ -23,7 +23,7 @@
 - Windows 10/11
 - [Windows Terminal](https://aka.ms/terminal)（提供 `wt.exe`；Microsoft Store 版本位于 `%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe`）
 - Git for Windows（`C:\Program Files\Git\bin\bash.exe`）
-- OpenCode V2，且 Git Bash 中可运行 `opencode`
+- OpenCode V2（已在 2.7.0 测试），且 Git Bash 中可运行 `opencode`
 - Windows 自带的 PowerShell 5.1，用于通过 UI Automation 查找标签页；失败时回退为直接新建标签页
 - 需要会话侧边栏可见（终端过窄时 OpenCode 会自动隐藏）
 

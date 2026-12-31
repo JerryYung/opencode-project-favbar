@@ -23,7 +23,7 @@ A TUI plugin for [OpenCode](https://opencode.ai) V2 on Windows. It reads a plain
 - Windows 10/11
 - [Windows Terminal](https://aka.ms/terminal) (`wt.exe` available; the Microsoft Store install provides `%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe`)
 - Git for Windows (`C:\Program Files\Git\bin\bash.exe`)
-- OpenCode V2, with `opencode` available inside Git Bash
+- OpenCode V2 (tested on 2.7.0), with `opencode` available inside Git Bash
 - Windows PowerShell 5.1 (bundled with Windows) for the UI Automation tab lookup; if it fails, the plugin falls back to opening a new tab
 - The session sidebar must be visible — OpenCode hides it automatically on narrow terminals
 
