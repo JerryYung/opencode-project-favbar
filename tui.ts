@@ -9,6 +9,8 @@
  * 则直接切换并激活该标签页；否则通过 wt.exe -w 0 new-tab 在当前窗口顶部新建标签页，
  * 标签标题为工程文件夹名；标签页内用 Git Bash 进入工程目录并运行 opencode。
  *
+ * 点击 Project-Favorites 标题可折叠/展开整个收藏区域，折叠状态保存在插件 storage 中。
+ *
  * 界面文案支持中英文：默认跟随系统语言，也可通过 options.language 强制
  * 指定（"zh" / "en"），翻译表见 i18n.ts。侧栏标题固定为 "Project-Favorites"。
  */
@@ -200,7 +202,9 @@ export default Plugin.define({
   async setup(context: Context) {
     // 语言：显式配置优先，其次跟随系统语言（见 i18n.ts）。
     const t = translations[resolveLanguage((context.options as { language?: unknown } | undefined)?.language)]
-    const [settings, updateSettings] = context.storage.store<{ file: string }>("settings", { initial: { file: "" } })
+    const [settings, updateSettings] = context.storage.store<{ file: string; collapsed: boolean }>("settings", {
+      initial: { file: "", collapsed: false },
+    })
     const [state, setState] = createSignal<State>({ status: "unselected", entries: [] })
     let disposed = false
     let refreshing = false
@@ -211,6 +215,19 @@ export default Plugin.define({
 
     const notify = (message: string) =>
       context.ui.toast.show({ title: t.toastTitle, message, variant: "warning", duration: 4000 })
+
+    /** 切换收藏列表的折叠状态并持久化到插件 storage。 */
+    async function toggleCollapsed() {
+      if (disposed) return
+      try {
+        await updateSettings((draft) => {
+          draft.collapsed = !draft.collapsed
+        })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        notify(t.saveFailed(message))
+      }
+    }
 
     /** 读取并校验清单；未选择文件、文件不存在或读取失败时给出对应状态。 */
     async function refresh() {
@@ -327,7 +344,7 @@ export default Plugin.define({
       }
     }
 
-    /** 侧边栏视图：标题 + 清单文件入口 + 工程行；当前会话所在工程以绿色 ● 标出。 */
+    /** 侧边栏视图：可折叠标题 + 清单文件入口 + 工程行；当前会话所在工程以绿色 ● 标出。 */
     function render(input: { sessionID: string }): JSX.Element {
       const container = createElement("box")
       setProp(container, "id", "project-favbar.sidebar")
@@ -339,10 +356,23 @@ export default Plugin.define({
         const muted = context.theme.text.muted
         // 当前会话所在工程使用主题的成功色（绿色）高亮
         const activeColor = context.theme.text.feedback.success.base
+        const collapsed = settings.collapsed === true
         const current = state()
         const file = currentFile()
         const currentDirectory = context.data.session.get(input.sessionID)?.location?.directory
         const text = (value: string, fg = textColor) => element("text", { fg, wrapMode: "none", overflow: "hidden" }, [value])
+        // 点击标题行切换折叠状态，箭头指示当前是展开（▾）还是折叠（▸）
+        const titleEntry = element("box", {
+          id: "project-favbar.title",
+          width: "100%",
+          flexDirection: "column",
+          onMouseUp: (event: MouseEvent) => {
+            if (event.button !== 0) return
+            event.stopPropagation()
+            void toggleCollapsed()
+          },
+        }, [text(`${collapsed ? "▸" : "▾"} ${t.title}`, textColor)])
+        if (collapsed) return [titleEntry]
         const fileEntry = element("box", {
           id: "project-favbar.file",
           width: "100%",
@@ -379,7 +409,7 @@ export default Plugin.define({
             }, [text(`${active ? "●" : " "} ${entry.name}`, active ? activeColor : muted)])
           })
         }
-        return [text(t.title, textColor), fileEntry, ...body]
+        return [titleEntry, fileEntry, ...body]
       })
       return container as unknown as JSX.Element
     }

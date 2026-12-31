@@ -10,6 +10,7 @@ A TUI plugin for [OpenCode](https://opencode.ai) V2 on Windows. It reads a plain
 ## Features / 功能
 
 - 📁 Persistent **Project-Favorites** section in the session sidebar / 会话侧边栏常驻 **Project-Favorites** 工程收藏列表
+- ▾/▸ Click the **Project-Favorites** title to fold or expand the section; the folded state is saved across restarts / 点击 **Project-Favorites** 标题可折叠或展开整个收藏区域，折叠状态跨重启保留
 - 🪟 Click a project → switch to the existing Windows Terminal tab with that folder name; if none exists, a new tab appears at the top of the current Windows Terminal window, running `opencode` in that directory / 点击工程名 → 已有同名 Windows Terminal 标签页则切换过去；没有则在当前窗口顶部新增标签页，并在该目录运行 `opencode`
 - 📂 Choose the project list file from the sidebar (or `/projectfile`): the entered path is validated immediately (must exist and be a file) and remembered across restarts — no hard-coded path in the config / 在侧栏（或 `/projectfile`）选择工程清单文件：输入后立即校验路径存在且是文件，并跨重启记住；配置里不写死路径
 - 📝 Plain-text project list: one directory per line, `#` comments; blank lines and invalid paths are ignored; the folder name is used as the display name / 纯文本工程清单：每行一个目录，支持 `#` 注释，忽略空行与无效路径，显示名取文件夹名
@@ -49,7 +50,7 @@ Restart OpenCode (or reload configuration) after installing. / 安装后重启 O
 ## Usage / 使用
 
 1. On first use the sidebar shows **Choose list file…**. Click it (or run `/projectfile`), then enter the path of your project list file. The path is checked immediately — it must exist and be a file — and is remembered for next time. / 首次使用时侧栏显示 **选择清单文件…**。点击它（或运行 `/projectfile`），输入工程清单文件路径；路径会立即校验（必须存在且是文件），并记住以备下次使用。
-2. The **Project-Favorites** section then lists the valid project directories from that file. Click the list-file line at any time to enter a different file. / 随后 **Project-Favorites** 分组会列出该文件中所有有效工程目录。随时点击清单文件那一行可以输入另一个文件。
+2. The **Project-Favorites** section then lists the valid project directories from that file. Click the list-file line at any time to enter a different file. Click the **Project-Favorites** title to fold or expand the section; the folded state is remembered. / 随后 **Project-Favorites** 分组会列出该文件中所有有效工程目录。随时点击清单文件那一行可以输入另一个文件。点击 **Project-Favorites** 标题可折叠或展开该分组，折叠状态会被记住。
 3. **Click a project name** — if a Windows Terminal tab titled with that folder name already exists, it is selected and brought to the foreground; otherwise a new tab is added to the top of the current Windows Terminal window and runs `opencode` in that directory (Git Bash). / **点击工程名**：如果已存在标题为该文件夹名的 Windows Terminal 标签页，就切换并激活它；否则在当前 Windows Terminal 窗口顶部新增标签页，在 Git Bash 中进入该目录并运行 `opencode`。
 4. Keyboard alternatives: run `/projectfile` to choose the list file, `/projects` to pick a project, or use the command palette (`Ctrl+P`). / 键盘方式：运行 `/projectfile` 选择清单文件，运行 `/projects` 选择工程，或使用命令面板（`Ctrl+P`）。
 
@@ -69,7 +70,7 @@ D:\06_M700\Software\PC_Software
 
 ## Configuration / 配置
 
-No list-file path is configured in `cli.json`; the chosen file is stored in the plugin's OpenCode storage and reused on the next start. / 清单文件路径不写在 `cli.json` 中，而是保存在插件的 OpenCode storage 中，下次启动继续使用。
+No list-file path is configured in `cli.json`; the chosen file and the folded state are stored in the plugin's OpenCode storage and reused on the next start. / 清单文件路径不写在 `cli.json` 中；所选清单文件和折叠状态都保存在插件的 OpenCode storage 中，下次启动继续使用。
 
 `cli.json` → `plugins`:
 
@@ -80,6 +81,7 @@ No list-file path is configured in `cli.json`; the chosen file is stored in the 
 ## How it works / 工作原理
 
 - The list-file path is entered in the sidebar prompt (or `/projectfile`), checked with `stat` (must exist and be a file; surrounding quotes are stripped and `~` is expanded), then saved with `context.storage.store` and re-read immediately. / 清单文件路径通过侧栏输入框（或 `/projectfile`）输入，先用 `stat` 校验（必须存在且是文件；会去掉首尾成对引号并展开 `~`），再保存到 `context.storage.store` 并立即重新读取。
+- Clicking the sidebar title toggles the `collapsed` flag in the same storage; when folded only the `▸ Project-Favorites` title remains. / 点击侧栏标题会在同一 storage 中切换 `collapsed` 标志；折叠后只保留 `▸ Project-Favorites` 标题。
 - Polls the list file every 5 seconds (read-only) and re-checks the directories. / 每 5 秒轮询清单文件（只读）并校验目录是否存在。
 - On click it first looks for an existing Windows Terminal tab whose title matches the folder name (trimmed, case-insensitive) using Windows UI Automation (`powershell.exe -EncodedCommand` in a hidden window). A match in the foreground Windows Terminal window wins, then any other Windows Terminal window. If found, the tab is selected (`SelectionItemPattern.Select()`) and its window is brought to the foreground. / 点击时先用 Windows UI Automation 查找标题等于文件夹名的已打开 Windows Terminal 标签页（忽略首尾空白与大小写，通过隐藏窗口里的 `powershell.exe -EncodedCommand` 执行）；优先前台 Windows Terminal 窗口中的匹配，其次其他 Windows Terminal 窗口。找到则选中该标签页并把窗口置前。
 - When no matching tab exists it runs: / 未找到匹配标签页时执行：
