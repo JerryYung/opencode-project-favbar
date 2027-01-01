@@ -60,10 +60,10 @@ Restart OpenCode (or reload configuration) after installing.
 
 ```text
 # One project per line. Lines starting with # are ignored.
-D:\06_M700\Software\Power_Monitor
-电源板工程 D:\06_M700\Software\Power_Monitor
-Power Monitor D:\06_M700\Software\PC_Software
-# D:\06_M700\Software\MCU_Boot
+D:\Projects\project-a
+示例工程 D:\Projects\project-b
+My Project D:\Projects\project-c
+# D:\Projects\old-project
 ```
 
 - Each non-empty, non-comment line is either a directory path or `<display name> <directory path>` (surrounding quotes are stripped).
