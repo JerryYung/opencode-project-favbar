@@ -793,13 +793,15 @@ export default Plugin.define({
         const muted = context.theme.text.muted
         // 当前会话所在工程使用主题的成功色（绿色）高亮
         const activeColor = context.theme.text.feedback.success.base
+        // “＋ 收藏当前工程”使用紫色与普通工程/清单一行的弱化色区分
+        const addColor = "#bd93f9"
         const collapsed = settings.collapsed === true
         const current = state()
         const file = currentFile()
         // 记录当前侧栏会话，供“收藏当前工程”和响应式重渲染后仍能取到会话目录
         currentSessionID = input.sessionID
         const currentDirectory = context.data.session.get(input.sessionID)?.location?.directory
-        const text = (value: string, fg = textColor) => element("text", { fg, wrapMode: "none", overflow: "hidden" }, [value])
+        const text = (value: string, fg: unknown = textColor) => element("text", { fg, wrapMode: "none", overflow: "hidden" }, [value])
         // 点击标题行切换折叠状态，箭头指示当前是展开（▾）还是折叠（▸）
         const titleEntry = element("box", {
           id: "project-favbar.title",
@@ -831,7 +833,7 @@ export default Plugin.define({
             event.stopPropagation()
             void add_current_project()
           },
-        }, [text(t.addCurrent, muted)])
+        }, [text(t.addCurrent, addColor)])
         let body: JSX.Element[]
         if (current.status === "unselected") {
           body = [text(t.noFileHint, muted)]
