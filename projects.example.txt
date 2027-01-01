@@ -1,2 +1,5 @@
-# One project directory per line. Lines starting with # are ignored.
+# One project per line. Lines starting with # are ignored.
+# Format: <display name> <directory path>   (the display name is optional; can be Chinese or English)
 # D:\Projects\my-project
+电源板工程 D:\06_M700\Software\Power_Monitor
+Power Monitor D:\06_M700\Software\PC_Software

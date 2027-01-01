@@ -2,12 +2,13 @@
  * project-favbar：在会话侧边栏常驻“Project-Favorites”工程收藏列表，鼠标单击即可在当前 Windows Terminal 窗口顶部新增一个标签页，并在该工程目录运行 opencode。
  *
  * 工程清单来自用户选择的纯文本文件（路径保存在插件 storage 中，首次使用需在侧栏点击输入），
- * 每行一个目录路径，# 开头为注释；显示名取目录的最后一级文件夹名，
- * 不存在或不是目录的路径会被忽略。清单每 5 秒轮询一次。
+ * 每行一个工程条目，# 开头为注释；条目支持“显示名 路径”（显示名可含中英文和空格）
+ * 或仅写路径；未写显示名时取目录的最后一级文件夹名，不存在或不是目录的路径会被忽略。
+ * 清单每 5 秒轮询一次。
  *
- * 点击某个工程时，如果 Windows Terminal 中已存在标题等于工程文件夹名的标签页，
+ * 点击某个工程时，如果 Windows Terminal 中已存在标题等于工程显示名的标签页，
  * 则直接切换并激活该标签页；否则通过 wt.exe -w 0 new-tab 在当前窗口顶部新建标签页，
- * 标签标题为工程文件夹名；标签页内用 Git Bash 进入工程目录并运行 opencode。
+ * 标签标题为工程显示名；标签页内用 Git Bash 进入工程目录并运行 opencode。
  *
  * 点击 Project-Favorites 标题可折叠/展开整个收藏区域，折叠状态保存在插件 storage 中。
  *
@@ -23,7 +24,7 @@ import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
 import { readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { isAbsolute, join, resolve } from "node:path"
+import { join, resolve } from "node:path"
 import { resolveLanguage, translations } from "./i18n"
 
 type Entry = { path: string; name: string }
@@ -44,37 +45,75 @@ function unquote(line: string): string {
   return line
 }
 
-/** 解析清单文本为目录列表；忽略注释、空行、重复项和无效目录。 */
+/** 判断路径是否存在且为目录。 */
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    const info = await stat(path)
+    return info.isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 解析清单中的一行工程条目；无效行返回 undefined。
+ * 支持两种写法：仅路径（显示名取最后一级文件夹名），或“显示名 路径”
+ * （显示名在路径起点特征之前，可含中英文和空格）。
+ * 路径起点特征：盘符绝对路径（D:\ / C:/）、UNC（\\）、家目录（~/）、根路径（/）、./ 或 ../。
+ */
+async function parseEntry(line: string): Promise<Entry | undefined> {
+  const trimmed = line.trim()
+  if (trimmed.length === 0 || trimmed.startsWith("#")) return undefined
+  // 1. 整行作为一个路径：兼容原本无描述的写法，路径本身也可含空格
+  const whole = unquote(trimmed)
+  if (whole.length > 0) {
+    const wholeFull = expandPath(whole)
+    if (await isDirectory(wholeFull)) return { path: wholeFull, name: folderName(whole) }
+  }
+  // 2. 按路径起点特征切分为“显示名 + 路径”，描述可含中英文、空格甚至斜杠
+  const pattern = /(?:[A-Za-z]:[\\/]|[\\/]{2}|~[\\/]|\/|\.\.?[\\/])/g
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(trimmed)) !== null) {
+    let start = match.index
+    const before = start > 0 ? trimmed[start - 1] : ""
+    const beforeQuote = start > 1 ? trimmed[start - 2] : ""
+    // 路径起点必须在行首、空白后，或空白后的成对引号后
+    const quoted = (before === '"' || before === "'") && (start === 1 || /\s/.test(beforeQuote))
+    const boundary = start === 0 || /\s/.test(before) || quoted
+    if (!boundary) continue
+    if (quoted) start -= 1
+    const description = trimmed.slice(0, start).trim()
+    const rawPath = unquote(trimmed.slice(start).trim())
+    if (rawPath.length === 0) continue
+    const full = expandPath(rawPath)
+    if (!(await isDirectory(full))) continue
+    return { path: full, name: description.length > 0 ? description : folderName(rawPath) }
+  }
+  return undefined
+}
+
+/** 解析清单文本为工程列表；忽略注释、空行、重复项和无效目录。 */
 async function loadEntries(text: string): Promise<Entry[]> {
   const seen = new Set<string>()
   const entries: Entry[] = []
   for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
-    const trimmed = line.trim()
-    if (trimmed.length === 0 || trimmed.startsWith("#")) continue
-    const raw = unquote(trimmed)
-    if (raw.length === 0) continue
-    const full = resolve(raw)
-    const key = process.platform === "win32" ? full.toLowerCase() : full
+    const entry = await parseEntry(line)
+    if (!entry) continue
+    const key = process.platform === "win32" ? entry.path.toLowerCase() : entry.path
     if (seen.has(key)) continue
-    try {
-      const info = await stat(full)
-      if (!info.isDirectory()) continue
-    } catch {
-      continue
-    }
     seen.add(key)
-    entries.push({ path: full, name: folderName(raw) })
+    entries.push(entry)
   }
   return entries
 }
 
-/** 展开开头的 ~ 并解析为绝对路径。 */
+/** 展开开头的 ~ 并解析为规范化的绝对路径（统一斜杠并去掉末尾分隔符）。 */
 function expandPath(value: string): string {
   const trimmed = value.trim()
   const expanded = trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("~\\")
     ? join(homedir(), trimmed.slice(1))
     : trimmed
-  return isAbsolute(expanded) ? expanded : resolve(expanded)
+  return resolve(expanded)
 }
 
 /** 校验用户输入的清单文件路径：展开 ~、去掉引号，并要求存在且是文件。 */
