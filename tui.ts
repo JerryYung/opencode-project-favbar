@@ -12,6 +12,12 @@
  *
  * 点击 Project-Favorites 标题可折叠/展开整个收藏区域，折叠状态保存在插件 storage 中。
  *
+ * 点击“＋ 收藏当前工程”会把当前会话所在目录以纯路径追加到清单文件末尾
+ * （已在清单中则不重复添加；子目录按新工程添加）。没有清单文件或清单文件
+ * 丢失时，会在桌面使用/创建默认清单文件 opencode-prj-path.txt 并保存到 storage。
+ * 点击清单文件那一行会弹出清单文件弹窗：可在输入框中输入路径，或点“选择文件…”
+ * 再弹出 Windows 系统文件选择窗口选择清单文件。
+ *
  * 界面文案支持中英文：默认跟随系统语言，也可通过 options.language 强制
  * 指定（"zh" / "en"），翻译表见 i18n.ts。侧栏标题固定为 "Project-Favorites"。
  */
@@ -22,9 +28,9 @@ import { createElement, insert, setProp, type JSX } from "@opentui/solid"
 import type { MouseEvent } from "@opentui/core"
 import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
-import { readFile, stat } from "node:fs/promises"
+import { appendFile, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { resolveLanguage, translations } from "./i18n"
 
 type Entry = { path: string; name: string }
@@ -156,6 +162,168 @@ function runCommand(file: string, args: string[], env?: Record<string, string | 
   })
 }
 
+/** 桌面默认清单文件名；未指定清单文件或已保存的清单文件丢失时在桌面使用/创建该文件。 */
+const DEFAULT_LIST_FILENAME = "opencode-prj-path.txt"
+
+/** 桌面目录缓存，避免重复调用 PowerShell；模块加载后只解析一次。 */
+let cachedDesktopDirectory: string | undefined
+
+/** 转义 PowerShell 单引号字符串中的单引号。 */
+function escapePowershellSingleQuoted(value: string): string {
+  return value.replace(/'/g, "''")
+}
+
+/**
+ * 生成调用 Windows 系统打开文件对话框的 PowerShell 脚本。
+ * 选中文件时向标准输出写入文件路径的 UTF-8 Base64，取消时输出为空。
+ */
+function build_file_picker_script(options: { title: string; filter: string; initialDirectory: string }): string {
+  const title = escapePowershellSingleQuoted(options.title)
+  const filter = escapePowershellSingleQuoted(options.filter)
+  const initial = escapePowershellSingleQuoted(options.initialDirectory)
+  return `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.OpenFileDialog
+$dialog.Title = '${title}'
+$dialog.Filter = '${filter}'
+$dialog.CheckFileExists = $true
+$dialog.Multiselect = $false
+$dialog.RestoreDirectory = $true
+$initial = '${initial}'
+if ($initial.Length -gt 0 -and (Test-Path -LiteralPath $initial -PathType Container)) { $dialog.InitialDirectory = $initial }
+$result = $dialog.ShowDialog()
+if ($result -eq [System.Windows.Forms.DialogResult]::OK -and -not [string]::IsNullOrWhiteSpace($dialog.FileName)) {
+  [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($dialog.FileName)))
+}
+`
+}
+
+/**
+ * 弹出 Windows 系统文件选择窗口；非 Windows 或调用失败时返回 unavailable。
+ * @retval selected=用户选中文件；cancelled=用户取消；unavailable=无法弹出系统窗口
+ */
+async function pick_file_with_dialog(options: {
+  title: string
+  filter: string
+  initialDirectory: string
+}): Promise<{ status: "selected"; path: string } | { status: "cancelled" } | { status: "unavailable" }> {
+  if (process.platform !== "win32") return { status: "unavailable" }
+  try {
+    const encoded = Buffer.from(build_file_picker_script(options), "utf16le").toString("base64")
+    const stdout = await runCommand("powershell.exe", [
+      "-NoLogo", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded,
+    ])
+    const value = stdout.trim()
+    if (value.length === 0) return { status: "cancelled" }
+    const selected = Buffer.from(value, "base64").toString("utf8")
+    if (selected.length === 0) return { status: "cancelled" }
+    return { status: "selected", path: selected }
+  } catch {
+    return { status: "unavailable" }
+  }
+}
+
+/**
+ * 解析桌面目录：Windows 下优先用系统 API 获取真实桌面（兼容 OneDrive 重定向），
+ * 失败或非 Windows 时回退到用户目录下的 Desktop。
+ */
+async function resolve_desktop_directory(): Promise<string> {
+  if (cachedDesktopDirectory) return cachedDesktopDirectory
+  const fallback = join(homedir(), "Desktop")
+  if (process.platform === "win32") {
+    try {
+      const stdout = await runCommand("powershell.exe", [
+        "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+        "[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Environment]::GetFolderPath('Desktop'))))",
+      ])
+      const encoded = stdout.trim()
+      const decoded = encoded.length > 0 ? Buffer.from(encoded, "base64").toString("utf8") : ""
+      if (decoded.length > 0 && await isDirectory(decoded)) {
+        cachedDesktopDirectory = decoded
+        return decoded
+      }
+    } catch {
+      // 解析失败时回退到用户目录下的 Desktop
+    }
+  }
+  cachedDesktopDirectory = fallback
+  return fallback
+}
+
+/**
+ * 提取清单一行中可能的路径候选（不检查目录是否存在），用于去重。
+ * 覆盖“整行作为路径”和“显示名 + 路径”两种写法。
+ */
+function line_path_candidates(line: string): string[] {
+  const trimmed = line.trim()
+  if (trimmed.length === 0 || trimmed.startsWith("#")) return []
+  const candidates: string[] = []
+  const whole = unquote(trimmed)
+  if (whole.length > 0) candidates.push(expandPath(whole))
+  const pattern = /(?:[A-Za-z]:[\\/]|[\\/]{2}|~[\\/]|\/|\.\.?[\\/])/g
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(trimmed)) !== null) {
+    let start = match.index
+    const before = start > 0 ? trimmed[start - 1] : ""
+    const beforeQuote = start > 1 ? trimmed[start - 2] : ""
+    // 路径起点必须在行首、空白后，或空白后的成对引号后
+    const quoted = (before === '"' || before === "'") && (start === 1 || /\s/.test(beforeQuote))
+    const boundary = start === 0 || /\s/.test(before) || quoted
+    if (!boundary) continue
+    if (quoted) start -= 1
+    const rawPath = unquote(trimmed.slice(start).trim())
+    if (rawPath.length === 0) continue
+    candidates.push(expandPath(rawPath))
+  }
+  return candidates
+}
+
+/** 按点分路径读取主题颜色 token，路径缺失时返回回退颜色。 */
+function theme_color(theme: unknown, path: string, fallback: unknown): unknown {
+  let node: any = theme
+  for (const key of path.split(".")) {
+    if (node === undefined || node === null) return fallback
+    node = node[key]
+  }
+  return node ?? fallback
+}
+
+/** 判断清单文本中是否已有该目录条目（Windows 下大小写不敏感）。 */
+function manifest_contains_directory(text: string, directory: string): boolean {
+  const normalize = (value: string) => {
+    const full = resolve(value)
+    return process.platform === "win32" ? full.toLowerCase() : full
+  }
+  const wanted = normalize(directory)
+  for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+    if (line_path_candidates(line).some((candidate) => normalize(candidate) === wanted)) return true
+  }
+  return false
+}
+
+/**
+ * 把目录作为纯路径追加到清单文件末尾，不重写原有内容（保留 BOM 与换行风格）。
+ * 清单中已存在该目录（Windows 下大小写不敏感）时返回 exists，不写入。
+ */
+async function append_project_path(file: string, directory: string): Promise<"added" | "exists"> {
+  const target = resolve(directory)
+  let text = ""
+  try {
+    text = await readFile(file, "utf8")
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error
+      ? (error as { code?: unknown }).code
+      : undefined
+    if (code !== "ENOENT") throw error
+  }
+  if (manifest_contains_directory(text, target)) return "exists"
+  const eol = text.includes("\r\n") || (text.length === 0 && process.platform === "win32") ? "\r\n" : "\n"
+  const prefix = text.length > 0 && !text.endsWith("\n") ? eol : ""
+  await appendFile(file, `${prefix}${target}${eol}`, "utf8")
+  return "added"
+}
+
 /**
  * 按标题查找并切换 Windows Terminal 标签页的 UI Automation 脚本（PowerShell 5.1）。
  * 环境变量 PROJECT_FAVBAR_TITLE 传入目标标题；找到并切换输出 found，否则输出 not-found。
@@ -248,12 +416,20 @@ export default Plugin.define({
     let disposed = false
     let refreshing = false
     let launching = false
+    let adding = false
+    let picking = false
+    let listFileDialogClose: (() => void) | undefined
+    let currentSessionID: string | undefined
     const { wt, bash } = resolveExecutables()
 
     const currentFile = () => settings.file.trim()
 
     const notify = (message: string) =>
       context.ui.toast.show({ title: t.toastTitle, message, variant: "warning", duration: 4000 })
+
+    /** 以成功样式弹出 toast 提示。 */
+    const notifySuccess = (message: string) =>
+      context.ui.toast.show({ title: t.toastTitle, message, variant: "success", duration: 4000 })
 
     /** 切换收藏列表的折叠状态并持久化到插件 storage。 */
     async function toggleCollapsed() {
@@ -299,45 +475,267 @@ export default Plugin.define({
       }
     }
 
-    /** 弹出输入框让用户输入工程清单文件路径；同步校验存在且为文件后保存并立即刷新。 */
-    async function chooseListFile() {
-      if (disposed) return
+    /**
+     * 确保存在可用的清单文件：已有设置且文件存在则直接用；
+     * 未设置或文件已丢失时，在桌面使用/创建默认清单文件并写回设置。
+     */
+    async function ensure_list_file(): Promise<{ path: string; created: boolean }> {
+      const existing = currentFile()
+      if (existing) {
+        try {
+          const info = await stat(existing)
+          if (info.isFile()) return { path: existing, created: false }
+        } catch {
+          // 已保存的清单文件丢失或不可访问，回退到桌面默认清单
+        }
+      }
+      const desktop = await resolve_desktop_directory()
+      if (!(await isDirectory(desktop))) throw new Error(t.desktopNotFound(desktop))
+      const path = join(desktop, DEFAULT_LIST_FILENAME)
+      let created = false
+      try {
+        const info = await stat(path)
+        if (!info.isFile()) throw new Error(t.pathNotFile(path))
+      } catch (error) {
+        const code = typeof error === "object" && error !== null && "code" in error
+          ? (error as { code?: unknown }).code
+          : undefined
+        if (code !== "ENOENT") throw error
+        // 桌面没有默认清单文件时创建空文件；已存在时保持原内容不变
+        await appendFile(path, "", "utf8")
+        created = true
+      }
+      if (existing !== path) {
+        await updateSettings((draft) => {
+          draft.file = path
+        })
+      }
+      return { path, created }
+    }
+
+    /** 取当前工程目录：优先侧栏当前会话所在目录，取不到时回退到插件启动位置。 */
+    function current_project_directory(): string | undefined {
+      const sessionDirectory = currentSessionID
+        ? context.data.session.get(currentSessionID)?.location?.directory
+        : undefined
+      return sessionDirectory || context.location?.directory
+    }
+
+    /** 把当前工程目录以纯路径追加到清单文件末尾；写入后立即刷新侧栏。 */
+    async function add_current_project() {
+      if (disposed || adding) return
       if (context.keymap.mode.current() !== "base") {
         notify(t.dialogBusy)
         return
       }
-      let initial = settings.file.trim()
-      let error = ""
-      while (!disposed) {
-        const input = await context.ui.dialog.prompt({
-          title: t.promptTitle,
-          description: error || t.promptDescription,
-          placeholder: t.promptPlaceholder,
-          value: initial,
-        })
-        if (input === undefined) return
-        const result = await validateListFile(input)
-        if ("path" in result) {
-          try {
-            await updateSettings((draft) => {
-              draft.file = result.path
-            })
-          } catch (updateError) {
-            const message = updateError instanceof Error ? updateError.message : String(updateError)
-            notify(t.saveFailed(message))
-            return
-          }
-          await refresh()
+      adding = true
+      try {
+        const directory = current_project_directory()
+        if (!directory || !(await isDirectory(directory))) {
+          notify(t.noProjectDirectory)
           return
         }
-        error = result.error === "empty"
-          ? t.pathEmpty
-          : result.error === "notFound"
-            ? t.pathNotFound(input.trim())
-            : t.pathNotFile(input.trim())
-        notify(error)
-        initial = input
+        const file = await ensure_list_file()
+        const result = await append_project_path(file.path, directory)
+        await refresh()
+        if (result === "exists") {
+          notify(t.addExists)
+        } else if (file.created) {
+          notifySuccess(t.addSuccessDefault(folderName(directory), file.path))
+        } else {
+          notifySuccess(t.addSuccess(folderName(directory)))
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        notify(t.addFailed(message))
+      } finally {
+        adding = false
       }
+    }
+
+    /**
+     * 打开“选择工程清单文件”弹窗：输入框可直接输入或修改路径并回车确定，
+     * 下方提供“确定 / 选择文件… / 取消”按钮；点“选择文件…”再弹出 Windows 系统文件选择窗口。
+     */
+    function open_list_file_dialog() {
+      if (disposed || picking) return
+      if (context.keymap.mode.current() !== "base") {
+        notify(t.dialogBusy)
+        return
+      }
+      picking = true
+      let inputValue = currentFile()
+      let busy = false
+      let inputNode: ReturnType<typeof createElement> | undefined
+      let errorNode: ReturnType<typeof createElement> | undefined
+
+      let closed = false
+
+      /** 复位弹窗状态（可重复调用）。 */
+      const cleanup = () => {
+        if (closed) return
+        closed = true
+        picking = false
+        listFileDialogClose = undefined
+        inputNode = undefined
+        errorNode = undefined
+      }
+
+      /** 关闭弹窗并复位状态。 */
+      const close = () => {
+        cleanup()
+        context.ui.dialog.clear()
+      }
+
+      /** 在弹窗错误行显示提示（空串表示清空）。 */
+      const set_error_message = (message: string) => {
+        if (errorNode) setProp(errorNode, "content", message)
+      }
+
+      /** 校验并保存路径；成功后关闭弹窗并刷新侧栏，失败时在弹窗内显示错误。 */
+      async function save_path(candidate: string): Promise<void> {
+        const trimmed = candidate.trim()
+        const result = await validateListFile(trimmed)
+        if ("error" in result) {
+          set_error_message(result.error === "empty"
+            ? t.pathEmpty
+            : result.error === "notFound"
+              ? t.pathNotFound(trimmed)
+              : t.pathNotFile(trimmed))
+          return
+        }
+        try {
+          await updateSettings((draft) => {
+            draft.file = result.path
+          })
+        } catch (updateError) {
+          const message = updateError instanceof Error ? updateError.message : String(updateError)
+          set_error_message(t.saveFailed(message))
+          return
+        }
+        close()
+        await refresh()
+      }
+
+      /** 按回车或点“确定”：校验并保存输入框中的路径。 */
+      async function submit() {
+        if (busy || disposed) return
+        busy = true
+        try {
+          await save_path(inputValue)
+        } finally {
+          busy = false
+        }
+      }
+
+      /** 点“选择文件…”：先弹 Windows 系统文件选择窗口，选中后填回输入框并保存。 */
+      async function browse() {
+        if (busy || disposed) return
+        busy = true
+        try {
+          set_error_message("")
+          const raw = unquote(inputValue.trim())
+          let initial = ""
+          if (raw.length > 0) {
+            const candidate = expandPath(raw)
+            if (await isDirectory(candidate)) {
+              initial = candidate
+            } else {
+              const parent = dirname(candidate)
+              if (await isDirectory(parent)) initial = parent
+            }
+          }
+          if (!initial) initial = await resolve_desktop_directory()
+          const picked = await pick_file_with_dialog({
+            title: t.pickTitle,
+            filter: t.pickFilter,
+            initialDirectory: initial,
+          })
+          if (disposed) return
+          if (picked.status === "unavailable") {
+            set_error_message(t.pickUnavailable)
+            return
+          }
+          if (picked.status === "cancelled") return
+          inputValue = picked.path
+          if (inputNode) setProp(inputNode, "value", picked.path)
+          await save_path(picked.path)
+        } finally {
+          busy = false
+        }
+      }
+
+      const textColor = context.theme.text.base
+      const muted = context.theme.text.muted
+      // 按钮配色：确定=成功绿，选择文件…=信息青蓝，取消=错误红
+      // 注意：部分主题（如 opencode-classic）的 text.action.destructive.base 是中性暗色，
+      // 在深色弹窗背景上几乎不可见，所以优先用 feedback 语义色。
+      const confirmColor = theme_color(context.theme, "text.feedback.success.base", textColor)
+      const browseColor = theme_color(
+        context.theme,
+        "text.feedback.info.base",
+        theme_color(context.theme, "text.action.primary.base", textColor),
+      )
+      const cancelColor = theme_color(
+        context.theme,
+        "text.feedback.error.base",
+        theme_color(context.theme, "text.action.destructive.base", textColor),
+      )
+      const text = (value: string, fg: unknown = textColor) => element("text", { fg, wrapMode: "none", overflow: "hidden" }, [value])
+      const button = (label: string, color: unknown, onPress: () => void) =>
+        element("box", {
+          marginRight: 1,
+          onMouseUp: (event: MouseEvent) => {
+            if (event.button !== 0) return
+            event.stopPropagation()
+            onPress()
+          },
+        }, [text(` ${label} `, color)])
+
+      /** 构建弹窗视图：标题、说明、路径输入框、错误行和按钮行。 */
+      const render_dialog = (): JSX.Element => {
+        const container = createElement("box")
+        setProp(container, "flexDirection", "column")
+        setProp(container, "width", "100%")
+        // 弹窗四周留白，避免中文/按钮贴着边框
+        setProp(container, "paddingTop", 1)
+        setProp(container, "paddingBottom", 1)
+        setProp(container, "paddingLeft", 2)
+        setProp(container, "paddingRight", 2)
+        const title = text(t.promptTitle, textColor)
+        // 说明文字按弹窗宽度自动换行，避免长文案被截断
+        const description = element("text", { fg: muted, width: "100%", wrapMode: "word" }, [t.promptDescription])
+        const input = createElement("input")
+        setProp(input, "width", "100%")
+        setProp(input, "focused", true)
+        setProp(input, "value", inputValue)
+        setProp(input, "placeholder", t.promptPlaceholder)
+        setProp(input, "onInput", (value: string) => {
+          inputValue = value
+        })
+        setProp(input, "onSubmit", () => {
+          void submit()
+        })
+        inputNode = input
+        errorNode = createElement("text")
+        setProp(errorNode, "fg", textColor)
+        setProp(errorNode, "width", "100%")
+        setProp(errorNode, "wrapMode", "word")
+        setProp(errorNode, "content", "")
+        const buttons = element("box", { flexDirection: "row" }, [
+          button(t.dialogConfirm, confirmColor, () => void submit()),
+          button(t.pickButton, browseColor, () => void browse()),
+          button(t.dialogCancel, cancelColor, () => close()),
+        ])
+        for (const child of [title, description, input as unknown as JSX.Element, errorNode as unknown as JSX.Element, buttons]) {
+          insert(container, child)
+        }
+        return container as unknown as JSX.Element
+      }
+
+      context.ui.dialog.show(render_dialog, () => cleanup())
+      context.ui.dialog.set({ size: "medium", centered: true })
+      listFileDialogClose = close
     }
 
     /** 通过 Windows UI Automation 按标题切换已打开的 Windows Terminal 标签页；找到并切换返回 true。 */
@@ -383,7 +781,7 @@ export default Plugin.define({
       }
     }
 
-    /** 侧边栏视图：可折叠标题 + 清单文件入口 + 工程行；当前会话所在工程以绿色 ● 标出。 */
+    /** 侧边栏视图：可折叠标题 + 清单文件入口 + 收藏按钮 + 工程行；当前会话所在工程以绿色 ● 标出。 */
     function render(input: { sessionID: string }): JSX.Element {
       const container = createElement("box")
       setProp(container, "id", "project-favbar.sidebar")
@@ -398,6 +796,8 @@ export default Plugin.define({
         const collapsed = settings.collapsed === true
         const current = state()
         const file = currentFile()
+        // 记录当前侧栏会话，供“收藏当前工程”和响应式重渲染后仍能取到会话目录
+        currentSessionID = input.sessionID
         const currentDirectory = context.data.session.get(input.sessionID)?.location?.directory
         const text = (value: string, fg = textColor) => element("text", { fg, wrapMode: "none", overflow: "hidden" }, [value])
         // 点击标题行切换折叠状态，箭头指示当前是展开（▾）还是折叠（▸）
@@ -419,9 +819,19 @@ export default Plugin.define({
           onMouseUp: (event: MouseEvent) => {
             if (event.button !== 0) return
             event.stopPropagation()
-            void chooseListFile()
+            open_list_file_dialog()
           },
         }, [text(file ? t.listFile(folderName(file)) : t.chooseFile, muted)])
+        const addEntry = element("box", {
+          id: "project-favbar.add",
+          width: "100%",
+          flexDirection: "column",
+          onMouseUp: (event: MouseEvent) => {
+            if (event.button !== 0) return
+            event.stopPropagation()
+            void add_current_project()
+          },
+        }, [text(t.addCurrent, muted)])
         let body: JSX.Element[]
         if (current.status === "unselected") {
           body = [text(t.noFileHint, muted)]
@@ -448,14 +858,14 @@ export default Plugin.define({
             }, [text(`${active ? "●" : " "} ${entry.name}`, active ? activeColor : muted)])
           })
         }
-        return [titleEntry, fileEntry, ...body]
+        return [titleEntry, fileEntry, addEntry, ...body]
       })
       return container as unknown as JSX.Element
     }
 
     const unregister = context.ui.slot({ append: "sidebar.content", render })
 
-    // 键盘备选：/projects 打开工程列表；/projectfile 输入清单文件路径。
+    // 键盘备选：/projects 打开工程列表；/projectadd 收藏当前工程；/projectfile 弹窗选择清单文件。
     context.keymap.layer(() => ({
       commands: [
         {
@@ -480,6 +890,17 @@ export default Plugin.define({
           },
         },
         {
+          id: "project-favbar.add",
+          title: t.commandAddTitle,
+          group: t.title,
+          palette: true,
+          slash: { name: "projectadd" },
+          run: async () => {
+            if (context.keymap.mode.current() !== "base") return
+            await add_current_project()
+          },
+        },
+        {
           id: "project-favbar.file",
           title: t.commandFileTitle,
           group: t.title,
@@ -487,7 +908,24 @@ export default Plugin.define({
           slash: { name: "projectfile" },
           run: async () => {
             if (context.keymap.mode.current() !== "base") return
-            await chooseListFile()
+            open_list_file_dialog()
+          },
+        },
+      ],
+    }))
+
+    // 清单文件弹窗显示时，Esc 关闭弹窗（未显示时不拦截 Esc）。
+    context.keymap.layer(() => ({
+      mode: "global",
+      commands: [
+        {
+          id: "project-favbar.filedialog.cancel",
+          title: t.dialogCancel,
+          group: t.title,
+          bind: "escape",
+          enabled: () => listFileDialogClose !== undefined,
+          run: () => {
+            listFileDialogClose?.()
           },
         },
       ],

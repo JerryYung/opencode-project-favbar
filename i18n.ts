@@ -30,8 +30,24 @@ export type Translation = {
     pathNotFound: (path: string) => string
     pathNotFile: (path: string) => string
     saveFailed: (message: string) => string
+    // 收藏当前工程
+    addCurrent: string
+    addSuccess: (name: string) => string
+    addSuccessDefault: (name: string, file: string) => string
+    addExists: string
+    addFailed: (message: string) => string
+    noProjectDirectory: string
+    desktopNotFound: (path: string) => string
+    // 清单文件弹窗选择
+    pickTitle: string
+    pickFilter: string
+    pickButton: string
+    pickUnavailable: string
+    dialogConfirm: string
+    dialogCancel: string
     // 命令与对话框
     commandTitle: string
+    commandAddTitle: string
     commandFileTitle: string
     dialogTitle: string
 }
@@ -84,7 +100,7 @@ export const translations: Record<Language, Translation> = {
         dialogBusy: "请先关闭当前对话框再打开工程。",
         openFailed: (message) => `无法新建标签页：${message}`,
         toastTitle: "Project-Favorites",
-        noFileHint: "未选择工程清单文件，点击上方输入路径",
+        noFileHint: "未选择工程清单文件，点击上方输入或选择文件，或点击“＋ 收藏当前工程”",
         chooseFile: "选择清单文件…",
         listFile: (name) => `清单：${name}`,
         promptTitle: "选择工程清单文件",
@@ -94,7 +110,21 @@ export const translations: Record<Language, Translation> = {
         pathNotFound: (path) => `文件不存在：${path}`,
         pathNotFile: (path) => `不是文件：${path}`,
         saveFailed: (message) => `无法保存清单路径：${message}`,
+        addCurrent: "＋ 收藏当前工程",
+        addSuccess: (name) => `已收藏：${name}`,
+        addSuccessDefault: (name, file) => `已收藏：${name}（已创建默认清单文件 ${file}）`,
+        addExists: "当前工程已在收藏中",
+        addFailed: (message) => `收藏失败：${message}`,
+        noProjectDirectory: "找不到当前工程目录，无法收藏",
+        desktopNotFound: (path) => `找不到桌面目录：${path}`,
+        pickTitle: "选择工程清单文件",
+        pickFilter: "文本文件 (*.txt)|*.txt|所有文件 (*.*)|*.*",
+        pickButton: "选择文件…",
+        pickUnavailable: "无法打开系统文件选择窗口，请直接输入路径",
+        dialogConfirm: "确定",
+        dialogCancel: "取消",
         commandTitle: "打开收藏的工程",
+        commandAddTitle: "收藏当前工程",
         commandFileTitle: "选择工程清单文件",
         dialogTitle: "Project-Favorites",
     },
@@ -107,7 +137,7 @@ export const translations: Record<Language, Translation> = {
         dialogBusy: "Close the current dialog before opening a project.",
         openFailed: (message) => `Could not open a new terminal tab: ${message}`,
         toastTitle: "Project-Favorites",
-        noFileHint: "No list file selected. Click above to enter a path.",
+        noFileHint: "No list file selected. Click above to enter or choose a file, or click \"+ Add current project\".",
         chooseFile: "Choose list file…",
         listFile: (name) => `List: ${name}`,
         promptTitle: "Select project list file",
@@ -117,7 +147,21 @@ export const translations: Record<Language, Translation> = {
         pathNotFound: (path) => `File not found: ${path}`,
         pathNotFile: (path) => `Not a file: ${path}`,
         saveFailed: (message) => `Could not save the list file path: ${message}`,
+        addCurrent: "+ Add current project",
+        addSuccess: (name) => `Added: ${name}`,
+        addSuccessDefault: (name, file) => `Added: ${name} (created default list file ${file})`,
+        addExists: "Current project is already in favorites",
+        addFailed: (message) => `Could not add project: ${message}`,
+        noProjectDirectory: "Cannot find the current project directory",
+        desktopNotFound: (path) => `Desktop directory not found: ${path}`,
+        pickTitle: "Select project list file",
+        pickFilter: "Text files (*.txt)|*.txt|All files (*.*)|*.*",
+        pickButton: "Choose file…",
+        pickUnavailable: "Could not open the system file dialog. Please enter the path directly.",
+        dialogConfirm: "OK",
+        dialogCancel: "Cancel",
         commandTitle: "Open a favorite project",
+        commandAddTitle: "Add current project",
         commandFileTitle: "Select project list file",
         dialogTitle: "Project-Favorites",
     },
